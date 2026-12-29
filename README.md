@@ -1,3 +1,7 @@
+# AI Music Test
+
+A copy of AI-Music-Producer at version 0.2.37, for trying one function on its own. The full app is in AI-Music-Producer.
+
 # AI Music Producer
 
 Android app (personal use). Splits songs into instruments on the phone, marks the moments that hit,
