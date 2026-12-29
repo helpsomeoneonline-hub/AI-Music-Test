@@ -127,7 +127,7 @@ class MusicTest {
         for (ai in Ai.entries) { var sent = ""
             val reply = JSONObject().put("what", "A calm start, then a wild spin.").put("energy", org.json.JSONArray(listOf(0, 0, 0, 0, 0, 20, 30, 40, 60, 80, 100, 100))).put("brightness", 20).put("style", "TRAP").toString()
             val a = Watch.ask(v, p.scene!!, ai, "k", AiClient { _, _, _, body -> sent = body!!; 200 to (if (ai == Ai.ASTRA) JSONObject().put("status", "completed").put("output", org.json.JSONArray().put(JSONObject().put("type", "message").put("content", org.json.JSONArray().put(JSONObject().put("type", "output_text").put("text", reply))))) else JSONObject().put("candidates", org.json.JSONArray().put(JSONObject().put("content", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", reply))))))).toString() })
-            assertEquals(12, sent.split("image/jpeg").size - 1); assertEquals("TRAP", a.style.name); assertTrue(a.scene.mean(12L * RATE, 14L * RATE) > a.scene.mean(0, 4L * RATE) + 0.3f)
+            assertEquals(12, sent.replace("\\/", "/").split("image/jpeg").size - 1); assertEquals("TRAP", a.style.name); assertTrue(a.scene.mean(12L * RATE, 14L * RATE) > a.scene.mean(0, 4L * RATE) + 0.3f)
         }
     }
 }

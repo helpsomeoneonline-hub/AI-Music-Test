@@ -10,6 +10,6 @@ for t in aiAnswer everything realSplit; do
   adb shell am force-stop $P; adb shell run-as $P rm -rf files/project.json files/songs
   adb logcat -c; adb shell am instrument -w -e class "$T#$t" $P.test/androidx.test.runner.AndroidJUnitRunner | tee r.txt
   adb logcat -d -s System.out | grep -E "SCENE|SAVED|SPLIT|CAST"
-  grep -qF "OK (1 test)" r.txt || { adb logcat -d -b crash | tail -40; bad=1; break; }
+  grep -qF "OK (1 test)" r.txt || { adb logcat -d -b crash | tail -40; bad=1; }
 done
 shots; exit $bad
