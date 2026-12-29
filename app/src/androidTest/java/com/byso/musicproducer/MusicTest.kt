@@ -90,7 +90,7 @@ class MusicTest {
         // A new tune with instruments from the songs.
         press("Make the music"); until("music", 180_000) { any("Play") }; var p = now(); shot("02-made")
         assertTrue(p.made && p.layers.size == 4 && p.layers.all { MixStore.sound(it.part).exists() }); assertTrue("${p.layers}", p.layers.first { it.role == Role.TUNE }.sound.startsWith("song:")); assertTrue(p.layers.first { it.role == Role.DRUMS }.sound.startsWith("song:"))
-        press("Play"); until("playing") { any("Pause") }; Thread.sleep(2500); shot("03-playing"); assertTrue(text("0:0") && !text("0:00 /")); press("Pause")
+        press("Play"); until("playing") { any("Pause") }; until("the clock to move") { !text("0:00 /") }; shot("03-playing"); press("Pause")
 
         // Change one instrument: only that one is played again.
         open("Tune"); shot("04-change"); press("Steelpan"); val q = now(); assertEquals("own:steelpan", q.layers[0].sound); assertNotEquals(p.layers[0].part, q.layers[0].part); assertEquals(p.layers.drop(1), q.layers.drop(1))

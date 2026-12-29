@@ -75,7 +75,7 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     var busy by mutableStateOf<String?>(null); private set
     var progress by mutableFloatStateOf(0f)
     var problem by mutableStateOf<String?>(null)
-    var msg by mutableStateOf(if (start.made) "Welcome back. Your music is ready to play." else "Add a video to begin.")
+    var msg by mutableStateOf(if (start.made) "Welcome back. Your music is ready to play." else if (start.video != null) "Tap Make it when you're ready." else "Add a video to begin.")
     var frame by mutableLongStateOf(0L)
     var playing by mutableStateOf(false)
     /** True when something was changed that only shows up in a new take. */
