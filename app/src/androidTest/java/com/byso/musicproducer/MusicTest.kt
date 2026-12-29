@@ -106,7 +106,7 @@ class MusicTest {
 
         // Keep a tune.
         press("Keep my tune"); press("Use Sunset Road as my tune"); shot("09-keep"); press("Make the music"); p = now(); assertTrue(p.keep && p.made); assertEquals("same", p.layers.first { it.role == Role.BASS }.sound); shot("10-kept")
-        open("Drums"); press("Drums from Island Night"); assertEquals("song:$b:DRUMS", now().layers.first { it.role == Role.DRUMS }.sound)
+        open("Drums"); press("Play with Drums from Island Night"); assertEquals("song:$b:DRUMS", now().layers.first { it.role == Role.DRUMS }.sound)
         press("Save"); shot("11-save"); press("Save the video with the music"); until("saved", 90_000) { text("Saved in") }
         ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE), null, null, null)!!.use { c -> assertTrue(c.moveToFirst()); println("SAVED ${c.getLong(0)}ms ${c.getLong(1)} bytes"); assertTrue(c.getLong(1) > 200_000) }
         val parts = File(ctx.filesDir, "parts").list()!!.size; assertTrue("too many files kept: $parts", parts < 40); shot("12-end")

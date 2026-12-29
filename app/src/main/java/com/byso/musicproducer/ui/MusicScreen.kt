@@ -155,7 +155,7 @@ private fun Page(u: MusicUi) {
 
     val scroll = rememberScrollState(); var partsAt by remember { mutableIntStateOf(0) }
     LaunchedEffect(bring) { if (bring > 0) { delay(120); scroll.animateScrollTo(partsAt) } }
-    LaunchedEffect(p.made) { if (p.made) bring++ }
+    LaunchedEffect(p.made, u.takes) { if (p.made) bring++ }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 14.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -296,7 +296,7 @@ private fun Instrument(u: MusicUi, l: Layer) {
 private fun Sounds(u: MusicUi, r: Role, now: String?, pick: (String) -> Unit) {
     val mine = u.offers(r)
     if (u.p.keep && (r == Role.TUNE || r == Role.CHORDS || r == Role.BASS || r == Role.DRUMS)) Chips { Chip("Same as my tune", now == "same") { if (now != "same") pick("same") } }
-    if (mine.isNotEmpty()) { Small("From my songs"); Chips { mine.forEach { (id, s) -> val k = "song:$id:${s.name}"; Chip(u.name(k), now == k) { if (now != k) pick(k) } } } }
+    if (mine.isNotEmpty()) { Small("From my songs"); Chips { mine.forEach { (id, s) -> val k = "song:$id:${s.name}"; Chip(u.name(k), now == k, "Play with ${u.name(k)}") { if (now != k) pick(k) } } } }
     else if (r != Role.SHAKE) Small("Add a song above to use its instruments here")
     Small("From the app"); Chips { BAND.getValue(r).forEach { (n, t) -> val k = "own:$n"; Chip(t, now == k) { if (now != k) pick(k) } } }
 }
@@ -320,11 +320,11 @@ private fun Picture(u: MusicUi, add: () -> Unit) {
     var bad by remember(file) { mutableStateOf(false) }; var ratio by remember(file) { mutableFloatStateOf(16f / 9f) }; var mp by remember(file) { mutableStateOf<MediaPlayer?>(null) }; var ready by remember(file) { mutableStateOf(false) }; var big by remember { mutableStateOf(false) }
     DisposableEffect(file) { onDispose { ready = false; mp?.release(); mp = null } }
     LaunchedEffect(mp, ready) {
-        val v = mp ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect; var shown = -1L
+        val v = mp ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect; var shown = -1000L
         while (isActive) {
             runCatching {
                 val want = (if (u.player.playing) u.player.frame else u.frame) * 1000 / RATE; val len = v.duration.toLong()
-                if (u.player.playing && want < len) { if (abs(v.currentPosition - want) > 120) v.seekTo(want, MediaPlayer.SEEK_CLOSEST); if (!v.isPlaying) v.start(); shown = -1 }
+                if (u.player.playing && want < len) { if (abs(v.currentPosition - want) > 120) v.seekTo(want, MediaPlayer.SEEK_CLOSEST); if (!v.isPlaying) v.start(); shown = -1000 }
                 else { if (v.isPlaying) v.pause(); val at = want.coerceAtMost(len); if (abs(at - shown) > 30) { v.seekTo(at, MediaPlayer.SEEK_CLOSEST); shown = at } }
             }
             delay(if (u.player.playing) 250 else 90)

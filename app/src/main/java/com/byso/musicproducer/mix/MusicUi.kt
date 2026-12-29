@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -78,6 +79,8 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     var msg by mutableStateOf(if (start.made) "Welcome back. Your music is ready to play." else if (start.video != null) "Tap Make it when you're ready." else "Add a video to begin.")
     var frame by mutableLongStateOf(0L)
     var playing by mutableStateOf(false)
+    /** Goes up with every new take, so the screen can show its instruments. */
+    var takes by mutableIntStateOf(0); private set
     /** True when something was changed that only shows up in a new take. */
     var stale by mutableStateOf(false); private set
     private val engine = Engine(mixOf(start)) { MixStore.part(it.songId) }
@@ -206,7 +209,7 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     private suspend fun take(q: Project, choose: Boolean = false) {
         val pl = planOf(q) { progress = it * 0.5f }; var n = if (choose) q.copy(layers = casting(q)) else q; val notes = ArrayList<String>()
         n = n.copy(layers = n.layers.mapIndexed { i, l -> val (done, note) = perform(n, l, pl); if (note != null) notes += note; progress = 0.5f + 0.5f * (i + 1) / n.layers.size; done }, made = true, length = pl.frames)
-        withContext(Dispatchers.Main) { val first = !p.made; set(n); stale = false; if (first) { player.seek(0); frame = 0 }
+        withContext(Dispatchers.Main) { val first = !p.made; set(n); stale = false; if (choose) takes++; if (first) { player.seek(0); frame = 0 }
             msg = notes.firstOrNull() ?: "Ready. ${Math.round(60.0 * RATE / pl.beat)} BPM" + (if (n.keep) ", same melody" else "") + ". Tap an instrument to change it." }
     }
 
