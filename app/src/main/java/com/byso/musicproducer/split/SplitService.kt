@@ -67,6 +67,7 @@ class SplitService : Service() {
             val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "musicproducer:split")
             wake.acquire(4 * 3600_000L)
             try { work(id, seconds) } catch (_: CancellationException) {
+                if (errFlow.value == null) errFlow.value = "You stopped it. Tap Try again when you want it to carry on."
             } catch (e: Throwable) {
                 Diag.problem("Splitting", e)
                 val p = Problem.of(e); errFlow.value = p.what + "\n" + p.fix

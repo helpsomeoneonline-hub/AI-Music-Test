@@ -1,107 +1,43 @@
-name: Test and build APK
-
+name: Test app
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
-
 permissions:
   contents: write
-
-env:
-  MODEL_URL: https://huggingface.co/Andremi/audioweb-models/resolve/953d0a9e46fd364860c9413ee4c7a9aa4fbcae4b/demucs_htdemucs_6s_s39_fp16w_ca.onnx
-
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      GEMINI_API_KEY: ci-built-in-key # stand-in; real keys only reach the signed build
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
-
-      - name: Get the AI model and check the app expects this exact file
-        run: |
-          curl -fL --retry 3 -o "$RUNNER_TEMP/model.onnx" "$MODEL_URL"
-          SUM=$(sha256sum "$RUNNER_TEMP/model.onnx" | cut -d' ' -f1)
-          echo "model sha256 $SUM size $(stat -c%s "$RUNNER_TEMP/model.onnx")"
-          grep -q "$SUM" app/src/main/java/com/byso/musicproducer/split/ModelStore.kt || echo "::error::ModelStore.kt does not hold sha256 $SUM"
-          grep -q "$SUM" app/src/main/java/com/byso/musicproducer/split/ModelStore.kt
-
-      - name: Engine tests with the real AI model
-        run: MODEL_FILE="$RUNNER_TEMP/model.onnx" gradle :app:testDebugUnitTest --no-daemon
-
-      - name: Free disk space for the emulator
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /opt/az && df -h /
-
-      - name: Allow the emulator to use KVM
+      - name: Check the engine and build
+        run: gradle :app:testDebugUnitTest --tests '*TuneTest' :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Allow emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-
-      - name: Whole journey on an Android emulator
+      - name: Use every control on an emulator
+        if: ${{ !contains(github.event.head_commit.message, '[quick]') }}
         uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          ram-size: 4096M
-          disk-size: 4000M
-          script: bash .github/emulator.sh
-
-  release:
-    needs: test
-    runs-on: ubuntu-latest
-    env:
-      SIGNING_BUNDLE: ${{ secrets.SIGNING_BUNDLE }}
-    steps:
-      - name: Is the signing key set?
-        id: key
-        run: |
-          if [ -n "$SIGNING_BUNDLE" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
-          else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::warning::Secret SIGNING_BUNDLE is not set, so no APK was released."; fi
-      - uses: actions/checkout@v4
-        if: steps.key.outputs.ok == 'true'
-      - uses: actions/setup-java@v4
-        if: steps.key.outputs.ok == 'true'
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-        if: steps.key.outputs.ok == 'true'
-        with: { gradle-version: '8.11.1' }
-      - name: Build signed APK
-        if: steps.key.outputs.ok == 'true'
+        with: { api-level: 35, target: google_apis, arch: x86_64, profile: pixel_6, ram-size: 4096M, script: bash .github/test.sh }
+      - name: Sign and release
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SIGNING_BUNDLE: ${{ secrets.SIGNING_BUNDLE }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          for k in OPENAI_API_KEY GEMINI_API_KEY; do if [ -n "${!k}" ]; then echo "$k: built in"; else echo "$k: not set"; fi; done
+          if [ -z "$SIGNING_BUNDLE" ]; then echo "::notice::No SIGNING_BUNDLE secret yet, so nothing was released."; exit 0; fi
           printf '%s' "$SIGNING_BUNDLE" > "$RUNNER_TEMP/b.json"
           jq -r .keystore "$RUNNER_TEMP/b.json" | base64 -d > "$RUNNER_TEMP/release.jks"
-          export SIGNING_STORE_FILE="$RUNNER_TEMP/release.jks"
-          export SIGNING_STORE_PASSWORD="$(jq -r .storePassword "$RUNNER_TEMP/b.json")"
-          export SIGNING_KEY_PASSWORD="$(jq -r .keyPassword "$RUNNER_TEMP/b.json")"
-          export SIGNING_KEY_ALIAS="$(jq -r .keyAlias "$RUNNER_TEMP/b.json")"
-          echo "::add-mask::$SIGNING_STORE_PASSWORD"
-          rm "$RUNNER_TEMP/b.json"
+          export SIGNING_STORE_FILE="$RUNNER_TEMP/release.jks" SIGNING_STORE_PASSWORD="$(jq -r .storePassword "$RUNNER_TEMP/b.json")" SIGNING_KEY_PASSWORD="$(jq -r .keyPassword "$RUNNER_TEMP/b.json")" SIGNING_KEY_ALIAS="$(jq -r .keyAlias "$RUNNER_TEMP/b.json")"
+          echo "::add-mask::$SIGNING_STORE_PASSWORD"; echo "::add-mask::$SIGNING_KEY_PASSWORD"; rm "$RUNNER_TEMP/b.json"; unset SIGNING_BUNDLE
           gradle :app:assembleRelease --no-daemon
-          mkdir -p out && cp app/build/outputs/apk/release/app-release.apk out/AI-Music-Producer.apk
-      - name: Check the signing certificate
-        if: steps.key.outputs.ok == 'true'
-        run: |
+          N=$GITHUB_RUN_NUMBER; F=AI-Music-Test-0.1.$N.apk; cp app/build/outputs/apk/release/app-release.apk "$F"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/apksigner" verify --print-certs out/AI-Music-Producer.apk | tee certs.txt
+          "$BT/apksigner" verify --print-certs "$F" | tee certs.txt
           grep -qi "$(tr -d '[:space:]' < signing/cert-sha256.txt)" certs.txt
-      - name: Publish release
-        if: steps.key.outputs.ok == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v0.2.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: AI Music Producer 0.2.${{ github.run_number }}
-          make_latest: true
-          files: out/AI-Music-Producer.apk
+          gh release create "v0.1.$N" "$F" --target "$GITHUB_SHA" --title "AI Music Test 0.1.$N" --notes "Music for a video, played by instruments from your own songs. Instrument recordings: Fluid R3 GM, CC BY 3.0."

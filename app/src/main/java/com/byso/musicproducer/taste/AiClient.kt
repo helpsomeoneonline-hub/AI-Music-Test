@@ -55,19 +55,20 @@ class AiClient(private val http: (method: String, url: String, headers: Map<Stri
     }
 
     /** [m4a] is base64 audio, or null for a text-only question. */
-    fun ask(ai: Ai, key: String, system: String, prompt: String, schema: JSONObject, m4a: String?): AiAnswer = when (ai) {
-        Ai.ASTRA -> openAi(ai, key, system, prompt, schema, m4a)
-        Ai.GEMINI -> gemini(ai, key, system, prompt, schema, m4a)
+    fun ask(ai: Ai, key: String, system: String, prompt: String, schema: JSONObject, m4a: String?, pics: List<String> = emptyList()): AiAnswer = when (ai) {
+        Ai.ASTRA -> openAi(ai, key, system, prompt, schema, m4a, pics)
+        Ai.GEMINI -> gemini(ai, key, system, prompt, schema, m4a, pics)
     }
 
-    private fun openAi(ai: Ai, key: String, system: String, prompt: String, schema: JSONObject, m4a: String?): AiAnswer {
+    private fun openAi(ai: Ai, key: String, system: String, prompt: String, schema: JSONObject, m4a: String?, pics: List<String>): AiAnswer {
         val content = JSONArray()
         if (m4a != null) content.put(JSONObject().put("type", "input_audio").put("audio_url", "data:audio/mp4;base64,$m4a"))
+        pics.forEach { content.put(JSONObject().put("type", "input_image").put("detail", "low").put("image_url", "data:image/jpeg;base64,$it")) }
         content.put(JSONObject().put("type", "input_text").put("text", prompt))
         val body = JSONObject().put("model", ai.model).put("store", false).put("max_output_tokens", MAX_OUT)
             .put("reasoning", JSONObject().put("effort", "medium"))
             .put("input", JSONArray().put(JSONObject().put("role", "system").put("content", system)).put(JSONObject().put("role", "user").put("content", content)))
-            .put("text", JSONObject().put("format", JSONObject().put("type", "json_schema").put("name", "music_taste").put("strict", true).put("schema", schema)))
+            .put("text", JSONObject().put("format", JSONObject().put("type", "json_schema").put("name", "video_music").put("strict", true).put("schema", schema)))
         val (code, text) = http("POST", "https://api.openai.com/v1/responses", mapOf("Authorization" to "Bearer $key"), body.toString())
         if (code !in 200..299) throw problem(ai, code, text)
         val r = JSONObject(text)
@@ -84,9 +85,10 @@ class AiClient(private val http: (method: String, url: String, headers: Map<Stri
         return parse(ai, sb.toString(), r.optJSONObject("usage")?.optInt("output_tokens") ?: 0)
     }
 
-    private fun gemini(ai: Ai, key: String, system: String, prompt: String, schema: JSONObject, m4a: String?): AiAnswer {
+    private fun gemini(ai: Ai, key: String, system: String, prompt: String, schema: JSONObject, m4a: String?, pics: List<String>): AiAnswer {
         val parts = JSONArray()
         if (m4a != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/m4a").put("data", m4a)))
+        pics.forEach { parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", it))) }
         parts.put(JSONObject().put("text", prompt))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
@@ -128,5 +130,5 @@ class AiClient(private val http: (method: String, url: String, headers: Map<Stri
         }
     }
     private fun cut(ai: Ai) = AiProblem("${ai.label} ran out of room before finishing.", "It hit the app's cost limit for one answer.", "Tap Ask again. If it repeats, switch AI.")
-    private fun refused(ai: Ai) = AiProblem("${ai.label} would not answer about this song.", "The AI's safety or copyright filter stopped it.", "Try again, or switch to ${Ai.entries.first { it != ai }.label}.")
+    private fun refused(ai: Ai) = AiProblem("${ai.label} would not look at this video.", "The AI's safety or copyright filter stopped it.", "Try again, or switch to ${Ai.entries.first { it != ai }.label}.")
 }

@@ -14,7 +14,6 @@ import com.byso.musicproducer.split.Stem
 import com.byso.musicproducer.taste.Ai
 import com.byso.musicproducer.taste.AiProblem
 import com.byso.musicproducer.taste.Keys
-import com.byso.musicproducer.taste.Taste
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
@@ -162,8 +161,8 @@ object Diag {
             val name = "${ai.company} key"
             if (k == null) {
                 if (Keys.has(app, ai)) Check(name, State.BAD, "Saved, but the phone can't unlock it any more.", "Paste the key again in Settings.")
-                else Check(name, if (Taste.ai.value == ai) State.WARN else State.OK, "Not added", if (Taste.ai.value == ai) "Add it in Settings to use ${ai.label}." else "")
-            } else { Taste.client.test(ai, k); Check(name, State.OK, "Works with ${ai.label}") }
+                else Check(name, if (Keys.chosen(app) == ai) State.WARN else State.OK, "Not added", if (Keys.chosen(app) == ai) "Add it in Settings to use ${ai.label}." else "")
+            } else { com.byso.musicproducer.taste.AiClient().test(ai, k); Check(name, State.OK, "Works with ${ai.label}") }
         }
     }
 
@@ -171,8 +170,8 @@ object Diag {
     fun report(): String = clean(buildString {
         val i = app.packageManager.getPackageInfo(app.packageName, 0)
         val (free, total) = memory()
-        append("AI Music Producer report\nVersion ${i.versionName}\nPhone ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (${Build.DISPLAY})\n")
-        append("Processor ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE}, ${Runtime.getRuntime().availableProcessors()} cores\nMemory $free of $total MB free\nStorage ${app.filesDir.usableSpace / 1_000_000} MB free\nAI chosen ${Taste.ai.value.label}\n")
+        append("AI Music Test report\nVersion ${i.versionName}\nPhone ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (${Build.DISPLAY})\n")
+        append("Processor ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE}, ${Runtime.getRuntime().availableProcessors()} cores\nMemory $free of $total MB free\nStorage ${app.filesDir.usableSpace / 1_000_000} MB free\nAI chosen ${Keys.chosen(app).label}\n")
         append("\nSPLIT SPEEDS\n"); Library.songs.value.filter { it.isSplit }.take(10).forEach { append("${it.splitMs / 1000}s of music took ${it.splitTookMs / 1000}s\n") }
         append("\nCHECKS\n"); if (checkFlow.value.isEmpty()) append("Not run\n"); checkFlow.value.forEach { append("${it.state} ${it.name}: ${it.text}\n") }
         append("\nEVENTS, newest first\n")
@@ -185,7 +184,7 @@ object Diag {
     private fun memory(): Pair<Long, Long> = ActivityManager.MemoryInfo().let { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it); it.availMem / 1_000_000 to it.totalMem / 1_000_000 }
 
     /** Removes anything shaped like a key. */
-    fun clean(s: String) = Ai.entries.mapNotNull { Keys.builtIn(it) }.fold(s) { a, k -> a.replace(k, "[key]") }.replace(Regex("""sk-[A-Za-z0-9_\-*]{4,}"""), "[key]").replace(Regex("""\b(AIza|AQ\.)[A-Za-z0-9_\-]{6,}"""), "[key]").replace(Regex("""(?i)bearer\s+\S+"""), "Bearer [key]")
+    fun clean(s: String) = s.replace(Regex("""sk-[A-Za-z0-9_\-*]{4,}"""), "[key]").replace(Regex("""\b(AIza|AQ\.)[A-Za-z0-9_\-]{6,}"""), "[key]").replace(Regex("""(?i)bearer\s+\S+"""), "Bearer [key]")
 
     @Synchronized private fun add(e: Entry) {
         val l = (listOf(e) + flow.value).sortedByDescending { it.time }.take(KEEP)

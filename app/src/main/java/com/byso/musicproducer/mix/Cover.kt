@@ -141,7 +141,7 @@ object Cover {
         }
     }
 
-    private class Fft(val n: Int) {
+    internal class Fft(val n: Int) {
         val re = FloatArray(n); val im = FloatArray(n); private val bits = Integer.numberOfTrailingZeros(n)
         private val c = FloatArray(n / 2) { cos(2 * PI * it / n).toFloat() }; private val s = FloatArray(n / 2) { -sin(2 * PI * it / n).toFloat() }
         val win = FloatArray(n) { (0.5 - 0.5 * cos(2 * PI * it / n)).toFloat() }

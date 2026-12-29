@@ -149,7 +149,6 @@ object Library {
     @Synchronized fun remove(id: String) {
         songFlow.value = songFlow.value.filter { it.id != id }
         dir(id).deleteRecursively(); fullWav(id).delete()
-        com.byso.musicproducer.taste.Taste.forget(id)
     }
 
     fun removeStems(id: String) {
@@ -200,13 +199,13 @@ object Library {
         clipFlow.value = l
     }
 
-    /** Copies a WAV to Music/AI Music Producer on the phone. */
+    /** Copies a WAV to Music/AI Music Test on the phone. */
     fun exportToMusic(src: File, name: String) {
         val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(100) + ".wav"
         if (Build.VERSION.SDK_INT >= 29) {
             val v = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, clean); put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-wav")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/AI Music Producer")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/AI Music Test")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val cr = app.contentResolver

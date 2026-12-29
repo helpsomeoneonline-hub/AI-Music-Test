@@ -27,8 +27,8 @@ object MixExport {
     }
 
     /** Returns where it went, in plain words. */
-    fun run(kind: Kind, name: String, m: Mix, cancelled: () -> Boolean, progress: (Float) -> Unit): String {
-        if (m.end == 0L) throw IOException("Add a song to the mix first")
+    fun run(kind: Kind, name: String, m: Mix, video: File?, dir: (MixTrack) -> File, cancelled: () -> Boolean, progress: (Float) -> Unit): String {
+        if (m.end == 0L) throw IOException("Make some music first")
         val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(80).ifBlank { "My mix" }
         val wav = MixStore.temp("mix.wav"); val m4a = MixStore.temp("mix.m4a"); val mp4 = MixStore.temp("mix.mp4")
         try {
@@ -37,22 +37,22 @@ object MixExport {
                     .flatMap { (i, t) -> Stem.entries.indices.filter { t.on[it] && t.vol[it] > 0 }.map { Triple(i, t, it) } }
                 if (parts.isEmpty()) throw IOException("Every part is switched off")
                 parts.forEachIndexed { n, (i, t, s) ->
-                    render(m, wav, t.id to s, cancelled) { progress((n + it) / parts.size) }
+                    render(m, dir, wav, t.id to s, cancelled) { progress((n + it) / parts.size) }
                     store(wav, "$clean - ${i + 1} ${t.title.take(40)} - ${Stem.entries[s].label}.wav", "audio/x-wav", false)
                 }
-                return "${parts.size} files saved in Music / AI Music Producer"
+                return "${parts.size} files saved in Music / AI Music Test"
             }
-            render(m, wav, null, cancelled) { progress(it * 0.6f) }
-            if (kind == Kind.WAV) { store(wav, "$clean.wav", "audio/x-wav", false); return "Saved in Music / AI Music Producer" }
+            render(m, dir, wav, null, cancelled) { progress(it * 0.6f) }
+            if (kind == Kind.WAV) { store(wav, "$clean.wav", "audio/x-wav", false); return "Saved in Music / AI Music Test" }
             Encoder.toM4a(wav, m4a, Int.MAX_VALUE / 100_000, 2, 256_000); progress(0.85f); MixStore.stopIf(cancelled())
-            if (kind == Kind.M4A) { store(m4a, "$clean.m4a", "audio/mp4", false); return "Saved in Music / AI Music Producer" }
-            join(MixStore.video(m) ?: throw IOException("Add a video first"), m4a, mp4, cancelled); progress(0.95f)
+            if (kind == Kind.M4A) { store(m4a, "$clean.m4a", "audio/mp4", false); return "Saved in Music / AI Music Test" }
+            join(video ?: throw IOException("Add a video first"), m4a, mp4, cancelled); progress(0.95f)
             store(mp4, "$clean.mp4", "video/mp4", true)
-            return "Saved in Movies / AI Music Producer"
+            return "Saved in Movies / AI Music Test"
         } finally { wav.delete(); m4a.delete(); mp4.delete() }
     }
 
-    private fun render(m: Mix, dest: File, only: Pair<Int, Int>?, cancelled: () -> Boolean, progress: (Float) -> Unit) = Engine(m, MixStore::stems).use { e ->
+    private fun render(m: Mix, dir: (MixTrack) -> File, dest: File, only: Pair<Int, Int>?, cancelled: () -> Boolean, progress: (Float) -> Unit) = Engine(m, dir).use { e ->
         WavWriter(dest).use { w ->
             val n = 4096; val f = FloatArray(n * 2); val s = ShortArray(n * 2); var at = 0L
             while (at < m.end) {
@@ -102,7 +102,7 @@ object MixExport {
         if (Build.VERSION.SDK_INT < 29) { src.copyTo(File(app.getExternalFilesDir(folder)!!.apply { mkdirs() }, name), overwrite = true); return }
         val v = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/AI Music Producer"); put(MediaStore.MediaColumns.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/AI Music Test"); put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val cr = app.contentResolver
         val uri: Uri = cr.insert(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v) ?: throw IOException("Could not save to your phone")
