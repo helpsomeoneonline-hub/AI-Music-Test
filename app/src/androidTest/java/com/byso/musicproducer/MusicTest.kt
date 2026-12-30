@@ -10,7 +10,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.centerRight
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -97,7 +96,7 @@ class MusicTest {
         press("Highs and lows"); find("Highs and lows").performTouchInput { down(Offset(width * 0.93f, height / 2f)); up() }; press("Play"); until("the start again", 30_000) { text("0:01 /") }; assertTrue("it stopped", any("Pause")); press("Pause")
         // Another song as the reference: its drums and bass take over.
         press("Reference: Island Night"); press("Make the music"); p = now(); assertEquals(b, p.reference); assertTrue("${p.layers}", p.layers.first { it.role == Role.DRUMS }.sound.startsWith("song:$b:")); shot("03-reference")
-        find("How close to the reference").performScrollTo(); find("How close to the reference").performTouchInput { down(centerRight - Offset(20f, 0f)); up() }; val was = p.layers.map { it.part }; p = now(); assertTrue("${p.loose}", p.loose > 0.8f); assertTrue(p.layers.none { it.part in was })
+        find("How close to the reference").performScrollTo(); shot("03-slider"); find("How close to the reference").performTouchInput { down(Offset(width * 0.27f, height / 2f)); for (i in 1..12) { advanceEventTime(20); moveTo(Offset(width * (0.27f + 0.06f * i), height / 2f)) }; up() }; val was = p.layers.map { it.part }; p = now(); shot("03-slid"); assertTrue("${p.loose}", p.loose > 0.8f); assertTrue(p.layers.none { it.part in was })
 
         // Change one instrument: only that one is played again.
         open("Tune"); shot("04-change"); press("Steelpan"); val q = now(); assertEquals("own:steelpan", q.layers[0].sound); assertNotEquals(p.layers[0].part, q.layers[0].part); assertEquals(p.layers.drop(1), q.layers.drop(1))
