@@ -194,14 +194,19 @@ object Cover {
     internal fun turns(dir: File, first: Double, len: Double, beats: Int, stop: () -> Boolean): DoubleArray {
         val rs = listOf(Stem.GUITAR, Stem.PIANO, Stem.OTHER).map { WavReader(File(dir, it.fileName)) }; val bass = WavReader(File(dir, Stem.BASS.fileName))
         try {
-            val fft = Fft(2048); val buf = ShortArray(2048 * 2 * 4); val sum = DoubleArray(4); val n = IntArray(4); var was: DoubleArray? = null
-            for (b in 0 until min(beats, 480)) {
+            val fft = Fft(2048); val buf = ShortArray(2048 * 2 * 4); val sum = DoubleArray(4); val n = IntArray(4); val total = min(beats, 480)
+            // Listens right through each beat, because many grooves leave the beat itself empty and play between.
+            val all = Array(total) { b -> val v = DoubleArray(24)
                 if (stop()) throw CancellationException("Stopped")
-                val at = (first + b * len + len * 0.1).toLong(); val v = DoubleArray(24)
-                fft.notes(listOf(bass), at, 4, buf).forEachIndexed { i, x -> if (i < 36) v[i % 12] += x.toDouble() }; fft.notes(rs, at, 4, buf).forEachIndexed { i, x -> if (i in 24..64) v[12 + i % 12] += x.toDouble() }
-                for (h in 0..1) { val t = sqrt((0..11).sumOf { v[h * 12 + it] * v[h * 12 + it] }).coerceAtLeast(1e-6); for (i in 0..11) v[h * 12 + i] /= t }
-                was?.let { w -> sum[b % 4] += 2 - v.indices.sumOf { v[it] * w[it] }; n[b % 4]++ }; was = v
-            }
+                for (q in 0..2) { val at = (first + b * len + len * (0.08 + 0.3 * q)).toLong()
+                    fft.notes(listOf(bass), at, 4, buf).forEachIndexed { i, x -> if (i < 36) v[i % 12] += x.toDouble() }; fft.notes(rs, at, 4, buf).forEachIndexed { i, x -> if (i in 24..64) v[12 + i % 12] += x.toDouble() } }
+                v }
+            fun apart(a: Int, b: Int, w: Int): Double { var d = 0.0
+                for (h in 0..1) { val x = DoubleArray(12); val y = DoubleArray(12); for (k in 0 until w) for (i in 0..11) { x[i] += all[a + k][h * 12 + i]; y[i] += all[b + k][h * 12 + i] }
+                    val m = sqrt(x.sumOf { it * it }); val o = sqrt(y.sumOf { it * it }); if (m > 1e-5 && o > 1e-5) d += 1 - (0..11).sumOf { x[it] * y[it] } / (m * o) }
+                return d }
+            // Whole bars differ most when they are cut in the right place, whatever moves inside them.
+            for (b in 4..total - 4) { sum[b % 4] += apart(b - 1, b, 1) * 0.5 + apart(b - 2, b, 2) + apart(b - 4, b, 4) * 1.5; n[b % 4]++ }
             return DoubleArray(4) { sum[it] / max(1, n[it]) }
         } finally { rs.forEach { it.close() }; bass.close() }
     }

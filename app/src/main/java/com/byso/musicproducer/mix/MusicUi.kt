@@ -50,9 +50,12 @@ data class Project(
     val likes: List<String> = emptyList(), val off: Map<String, Set<Stem>> = emptyMap(),
     val style: Cover.Style? = null, val seed: Int = 1, val depth: Float = 0.7f, val layers: List<Layer> = START, val next: Int = 5,
     val hear: Boolean = false, val sound: String = "", val soundAt: Long = 0, val made: Boolean = false, val length: Long = 0,
+    /** The song a new beat is a brother of; the first one until the user picks. [loose] is how distant, 0..1. */
+    val ref: String? = null, val loose: Float = 0.25f,
 ) {
+    val reference get() = ref?.takeIf { it in likes } ?: likes.firstOrNull()
     fun json(): JSONObject = JSONObject().put("video", video ?: "").put("frames", frames).put("drawn", drawn).put("said", said).put("keep", keep).put("tune", tune ?: "").put("tuneIn", tuneIn?.name ?: "").put("likes", JSONArray(likes))
-        .put("off", JSONObject().also { o -> off.forEach { (k, v) -> o.put(k, JSONArray(v.map { it.name })) } }).put("style", style?.name ?: "").put("seed", seed).put("depth", depth.toDouble()).put("next", next).put("hear", hear).put("sound", sound).put("soundAt", soundAt).put("made", made).put("length", length)
+        .put("off", JSONObject().also { o -> off.forEach { (k, v) -> o.put(k, JSONArray(v.map { it.name })) } }).put("style", style?.name ?: "").put("seed", seed).put("depth", depth.toDouble()).put("next", next).put("hear", hear).put("sound", sound).put("soundAt", soundAt).put("made", made).put("length", length).put("ref", ref ?: "").put("loose", loose.toDouble())
         .put("layers", JSONArray().also { a -> layers.forEach { a.put(JSONObject().put("id", it.id).put("role", it.role.name).put("sound", it.sound).put("vol", it.vol).put("on", it.on).put("picked", it.picked).put("part", it.part)) } })
         .also { o -> scene?.let { s -> o.put("scene", JSONObject().put("curve", JSONArray(s.curve.map { it.toDouble() })).put("cues", JSONArray(s.cues)).put("peak", s.peak).put("bright", s.bright.toDouble()).put("busy", s.busy.toDouble()).put("own", s.own)) } }
 
@@ -65,7 +68,7 @@ data class Project(
                 o.getBoolean("drawn"), o.getString("said"), o.getBoolean("keep"), o.getString("tune").ifBlank { null }, o.getString("tuneIn").ifBlank { null }?.let { Stem.valueOf(it) }, o.getJSONArray("likes").let { a -> list(a) { a.getString(it) } },
                 off.keys().asSequence().associateWith { k -> off.getJSONArray(k).let { a -> list(a) { Stem.valueOf(a.getString(it)) }.toSet() } }, o.getString("style").ifBlank { null }?.let { Cover.Style.valueOf(it) }, o.getInt("seed"), o.getDouble("depth").toFloat(),
                 o.getJSONArray("layers").let { a -> list(a) { a.getJSONObject(it).let { l -> Layer(l.getInt("id"), Role.valueOf(l.getString("role")), l.getString("sound"), l.getInt("vol"), l.getBoolean("on"), l.getBoolean("picked"), l.getString("part")) } } },
-                o.getInt("next"), o.getBoolean("hear"), o.getString("sound"), o.getLong("soundAt"), o.getBoolean("made"), o.getLong("length"))
+                o.getInt("next"), o.getBoolean("hear"), o.getString("sound"), o.getLong("soundAt"), o.getBoolean("made"), o.getLong("length"), o.optString("ref").ifBlank { null }, o.optDouble("loose", 0.25).toFloat())
         }
     }
 }
@@ -84,7 +87,9 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     /** True when something was changed that only shows up in a new take. */
     var stale by mutableStateOf(false); private set
     private val engine = Engine(mixOf(start)) { MixStore.part(it.songId) }
-    val player = MixPlayer(ctx, engine)
+    /** Goes round until it is paused. */
+    val player = MixPlayer(ctx, engine).also { it.repeatRange = around(start) }
+    private fun around(p: Project) = (if (p.video != null) p.frames else p.length).let { if (it > RATE) 0L until it else null }
     private var job: Job? = null
     @Volatile private var halt = false
     private val stop: () -> Boolean = { halt }
@@ -94,6 +99,7 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     private val lifted = HashMap<String, Instrument?>()
     private val songs = HashMap<String, Remix.Song?>()
     private val heard = HashMap<String, Compose.Heard>()
+    private val kin = HashMap<String, Kin>()
     private var plan: Pair<String, Plan>? = null
 
     private val past = ArrayDeque<Project>()
@@ -110,7 +116,7 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
 
     private fun set(n: Project, remember: Boolean = true) {
         if (remember) { past.addLast(p); if (past.size > 6) past.removeFirst(); canUndo = true }
-        p = n; engine.mix = mixOf(n); scope.launch(Dispatchers.IO) { runCatching { MixStore.save(n.json()) }.onFailure { Diag.problem("Saving", it) } }
+        p = n; engine.mix = mixOf(n); player.repeatRange = around(n); scope.launch(Dispatchers.IO) { runCatching { MixStore.save(n.json()) }.onFailure { Diag.problem("Saving", it) } }
     }
     fun undo() {
         if (busy != null) return; val b = past.removeLastOrNull() ?: return; canUndo = past.isNotEmpty()
@@ -162,6 +168,8 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     fun unlike(id: String) { set(p.copy(likes = p.likes - id)); stale = p.made; plan = null }
     fun use(id: String, s: Stem, on: Boolean) { val o = p.off[id].orEmpty(); set(p.copy(off = p.off + (id to if (on) o - s else o + s))); stale = p.made; plan = null }
     fun style(s: Cover.Style?) { if (s == p.style) return; set(p.copy(style = s)); plan = null; again() }
+    fun reference(id: String) { if (id == p.reference && p.style == null) return; set(p.copy(ref = id, style = null)); stale = p.made; plan = null; msg = "New music will be related to ${Library.song(id)?.title}" }
+    fun loose(l: Float) { set(p.copy(loose = l)); plan = null; again() }
     fun depth(d: Float) { set(p.copy(depth = d)); again() }
     private fun again() { if (p.made) work("Playing it your way") { take(p) } }
 
@@ -201,7 +209,8 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
         p.video == null && !p.keep -> "Add a video first"
         p.keep && p.tune == null -> "Add the tune you want to keep"
         p.keep && all.firstOrNull { it.id == p.tune }.let { it == null || !it.isSplit || it.isPartial } -> "Your tune is still being split"
-        !p.keep && p.likes.any { id -> all.firstOrNull { it.id == id }?.isSplit == false } -> "A song is still being split"
+        // Only the reference has to be ready. The others join in once they are split.
+        !p.keep && p.style == null && p.reference?.let { id -> all.firstOrNull { it.id == id }?.isSplit == false } == true -> "Your reference song is still being split"
         else -> null
     }
     fun make() { val fresh = p.made && !stale; work(if (fresh) "Making another one" else "Making your music") { take(p.copy(seed = if (fresh) Random.nextInt(1, 1_000_000) else p.seed), true) } }
@@ -210,7 +219,7 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
         val pl = planOf(q) { progress = it * 0.5f }; var n = if (choose) q.copy(layers = casting(q)) else q; val notes = ArrayList<String>()
         n = n.copy(layers = n.layers.mapIndexed { i, l -> val (done, note) = perform(n, l, pl); if (note != null) notes += note; progress = 0.5f + 0.5f * (i + 1) / n.layers.size; done }, made = true, length = pl.frames)
         withContext(Dispatchers.Main) { val first = !p.made; set(n); stale = false; if (choose) takes++; if (first) { player.seek(0); frame = 0 }
-            msg = notes.firstOrNull() ?: "Ready. ${Math.round(60.0 * RATE / pl.beat)} BPM" + (if (n.keep) ", same melody" else "") + ". Tap an instrument to change it." }
+            msg = notes.firstOrNull() ?: "Ready. ${Math.round(60.0 * RATE / pl.beat)} BPM" + (if (n.keep) ", same melody" else if (n.style == null) kin[n.reference]?.let { ", related to ${Library.song(n.reference!!)?.title}" } ?: "" else "") + ". Tap an instrument to change it." }
     }
 
     /** Picks an instrument for every part the user hasn't chosen one for. */
@@ -219,7 +228,7 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
         fun able(role: Role) = offers(role).map { (id, s) -> "song:$id:${s.name}" }
         return q.layers.map { l ->
             if (l.picked && (l.sound != "same" || q.keep) && l.fromSong?.let { Library.song(it.first)?.isSplit != true } != true) return@map l.also { used += it.sound }
-            val own = BAND.getValue(l.role).map { "own:" + it.first }; val song = able(l.role).filter { it !in used }.shuffled(r)
+            val own = BAND.getValue(l.role).map { "own:" + it.first }; val song = able(l.role).filter { it !in used }.shuffled(r).let { s -> if (!q.keep && q.style == null && (l.role == Role.DRUMS || l.role == Role.BASS)) s.sortedByDescending { it.startsWith("song:${q.reference}:") } else s }
             val s = when {
                 // A kept tune holds on to its own bass and drums, so it still feels like itself.
                 q.keep && (l.role == Role.BASS || l.role == Role.DRUMS) -> "same"
@@ -234,13 +243,16 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     private fun song(id: String): Remix.Song? = songs.getOrPut(id) { runCatching { val s = MixStore.source(id, stop); Remix.load(s, s.beat.length.let { var b = it; while (60.0 * RATE / b < 70) b /= 2; while (60.0 * RATE / b > 160) b *= 2; b }, stop) }.getOrElse { if (it is java.util.concurrent.CancellationException) throw it; Diag.problem("Reading a song's beat", it); null } }
 
     private fun planOf(q: Project, tell: (Float) -> Unit = {}): Plan {
-        val id = listOf(q.video, q.keep, q.tune, q.tuneIn, q.likes, q.off, q.style, q.seed, q.scene?.curve?.contentHashCode()).joinToString("|")
+        val id = listOf(q.video, q.keep, q.tune, q.tuneIn, q.style ?: "${q.reference} ${q.loose}", q.seed, q.scene?.curve?.contentHashCode()).joinToString("|")
         plan?.let { if (it.first == id) return it.second }
         val made = if (q.keep) {
             val t = q.tune ?: throw IOException("Add the tune you want to keep")
             val h = heard.getOrPut("$t:${q.tuneIn}") { Compose.listen(MixStore.source(t, stop), q.tuneIn, stop, tell) }
             Compose.keep(h, if (q.video != null) q.scene else null, q.style ?: Cover.Style.entries[Math.floorMod(q.seed, 4) + 2], q.seed, stop)
-        } else Compose.invent(q.scene ?: throw IOException("Add a video first"), q.style, if (q.style != null) emptyList() else q.likes.filter { Library.song(it)?.isSplit == true && Stem.DRUMS !in q.off[it].orEmpty() }.mapNotNull { song(it) }, q.seed)
+        } else {
+            val r = q.reference?.takeIf { q.style == null && Library.song(it)?.isSplit == true }
+            Compose.invent(q.scene ?: throw IOException("Add a video first"), q.style, r?.let { kin.getOrPut(it) { Compose.relate(MixStore.source(it, stop), stop, tell) } }, q.loose, q.seed)
+        }
         plan = id to made; return made
     }
 
@@ -273,11 +285,11 @@ class MusicUi(private val ctx: Context, private val scope: CoroutineScope, start
     fun forget(id: String) {
         if (busy != null) return
         set(p.copy(likes = p.likes - id, tune = p.tune.takeIf { it != id }), false); past.clear(); canUndo = false
-        synchronized(lifted) { lifted.keys.removeAll { it.startsWith("$id:") } }; songs.remove(id); heard.keys.removeAll { it.startsWith("$id:") }; plan = null
+        synchronized(lifted) { lifted.keys.removeAll { it.startsWith("$id:") } }; songs.remove(id); heard.keys.removeAll { it.startsWith("$id:") }; kin.remove(id); plan = null
         scope.launch(Dispatchers.IO) { Library.remove(id) }
     }
     /** A song split again has new parts. */
-    fun renewed(id: String) { synchronized(lifted) { lifted.keys.removeAll { it.startsWith("$id:") } }; songs.remove(id); heard.keys.removeAll { it.startsWith("$id:") }; plan = null }
+    fun renewed(id: String) { synchronized(lifted) { lifted.keys.removeAll { it.startsWith("$id:") } }; songs.remove(id); heard.keys.removeAll { it.startsWith("$id:") }; kin.remove(id); plan = null }
     fun close() { halt = true; player.close() }
 
     companion object {

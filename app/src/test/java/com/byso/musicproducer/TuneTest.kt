@@ -64,15 +64,29 @@ class TuneTest {
 
     @Test fun newTuneRisesWithTheVideoAndUsesTheSongsInstruments() {
         val (s, _) = song("b", 96.0, "guitar"); val sc = scene(24); assertTrue("peak ${sc.peak}", abs(sc.peak / RATE.toDouble() - 16.8) < 0.5)
-        val lift = Lift.notes(File(s.dir, "guitar.wav"), false)!!; val loaded = Remix.load(s, s.beat.length) { false }
+        val lift = Lift.notes(File(s.dir, "guitar.wav"), false)!!; val loaded = Remix.load(s, s.beat.length) { false }; val kin = Compose.relate(s)
         for (style in listOf<Cover.Style?>(null) + Cover.Style.entries) {
-            val p = Compose.invent(sc, style, if (style == null) listOf(loaded) else emptyList(), 7); val t = File(dir, "t.wav"); val d = File(dir, "d.wav")
+            val p = Compose.invent(sc, style, if (style == null) kin else null, 0.25f, 7); val t = File(dir, "t.wav"); val d = File(dir, "d.wav")
             Perform.play(p, Role.TUNE, Perform.Lifted(lift), band, 0.7f, t); assertTrue("$style tune ${heard(p.tune, t)}", heard(p.tune, t) > 0.85)
             Perform.play(p, Role.DRUMS, if (style == null) Perform.kit(loaded)!! else Perform.Own("kit"), band, 0.7f, d); assertTrue("$style rise", loud(d, 18.0, 23.0) > 1.7 * loud(d, 3.0, 13.0))
             assertEquals(0.0, ((sc.peak - p.grid) / p.bar).let { abs(it - it.roundToInt()) }, 0.01)
             for (r in Role.entries) { val f = File(dir, "r.wav"); Perform.play(p, r, Perform.Own(com.byso.musicproducer.TuneTest.OWN.getValue(r)), band, 0.7f, f); assertEquals(sc.frames, WavReader(f).use { it.frames }); assertTrue("$style $r is silent", loud(f, 17.0, 23.0) > 40) }
         }
-        val a = Compose.invent(sc, null, listOf(loaded), 1); val b = Compose.invent(sc, null, listOf(loaded), 2); assertTrue(a.tune != b.tune)
+        val a = Compose.invent(sc, null, kin, 0.25f, 1); val b = Compose.invent(sc, null, kin, 0.25f, 2); assertTrue(a.tune != b.tune)
+    }
+
+    /** A swung, syncopated groove: the new beat must share its habits and never be the same beat. */
+    @Test fun aBrotherOfTheReference() {
+        val beat = 60 * RATE / 92.0; val s = beat / 4; val bars = 16; val n = (3000 + bars * 4 * beat).toInt(); val d = File(dir, "ref").apply { mkdirs() }; val kick = setOf(0, 3, 10, 16, 19, 26); val low = setOf(0, 3, 10, 16, 19, 26); val roots = intArrayOf(9, 5, 0, 7)
+        val dr = ArrayList<N>(); val ba = ArrayList<N>(); val ch = ArrayList<N>()
+        for (c in 0 until bars * 16) { val j = c % 32; val at = 3000 + (c + (if (c % 2 == 1) 0.28 else 0.0)) * s; val r = roots[c / 16 % 4]; if (j in kick) dr += N("kit", 36, at, 9e3, 1.6); if (j % 8 == 4) dr += N("kit", 38, at, 9e3, 0.8); if (j % 2 == 0 || j == 15) dr += N("kit", 42, at, 4e3, 1.0)
+            if (j in low) ba += N("bass", (if (r < 4) 36 else 24) + r, at, s * 3, 0.9); if (j % 4 == 2) for (k in listOf(0, if (r == 9) 3 else 4, 7)) ch += N("piano", 55 + (r + k + 5) % 12, at, s, 0.35) }
+        for (st in Stem.entries) stem(d, st, n, when (st) { Stem.DRUMS -> dr; Stem.BASS -> ba; Stem.PIANO -> ch; else -> emptyList() })
+        val k = Compose.relate(Remix.Source(d, Beat.find(File(d, "drums.wav"), 92.1)!!, 0)); assertTrue(k.words(), k.words().startsWith("92 BPM") && k.words().contains("swung")); assertTrue(k.push.joinToString(), abs(k.push[3] - 0.28) < 0.06 && abs(k.push[4]) < 0.05)
+        fun steps(p: com.byso.musicproducer.mix.Plan, l: List<Double>) = l.map { (((it - p.grid) / p.step).let { x -> kotlin.math.floor(x + 0.4) }).toInt() }.map { Math.floorMod(it, 32) }.toSet()
+        val sc = scene(24); val seen = HashSet<Any>(); var close = 0.0; var far = 0.0
+        for (seed in 1..12) for (loose in listOf(0f, 1f)) { val p = Compose.invent(sc, null, k, loose, seed); val b = steps(p, p.bass.filter { p.levelAt(it.at) == 2 }.map { it.at }); val like = (b intersect low).size / (b union low).size.toDouble(); if (loose == 0f) { close += like / 12; assertTrue(abs(p.beat / beat - 1) < 0.02); assertTrue("the same beat", seen.add(p.drums.filter { it.what > 0 }.map { it.what to it.at.toInt() })); assertTrue("the same chords", p.chords.take(8) != k.loop) } else far += like / 12 }
+        assertTrue("close $close far $far", close > 0.6 && close > far + 0.1)
     }
 
     @Test fun keptTuneStaysTheSameOnAnotherInstrument() {

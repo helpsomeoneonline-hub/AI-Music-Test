@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.centerRight
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -89,8 +90,14 @@ class MusicTest {
 
         // A new tune with instruments from the songs.
         press("Make the music"); until("music", 180_000) { any("Play") }; var p = now(); shot("02-made")
-        assertTrue(p.made && p.layers.size == 4 && p.layers.all { MixStore.sound(it.part).exists() }); assertTrue("${p.layers}", p.layers.first { it.role == Role.TUNE }.sound.startsWith("song:")); assertTrue(p.layers.first { it.role == Role.DRUMS }.sound.startsWith("song:"))
+        assertTrue(p.made && p.layers.size == 4 && p.layers.all { MixStore.sound(it.part).exists() }); assertTrue("${p.layers}", p.layers.first { it.role == Role.TUNE }.sound.startsWith("song:")); assertTrue(p.layers.first { it.role == Role.DRUMS }.sound.startsWith("song:$a:"))
         press("Play"); until("playing") { any("Pause") }; until("the clock to move") { !text("0:00 /") }; shot("03-playing"); press("Pause")
+
+        // It goes round by itself: past the end and playing again without a touch.
+        press("Highs and lows"); find("Highs and lows").performTouchInput { down(Offset(width * 0.93f, height / 2f)); up() }; press("Play"); until("the start again", 30_000) { text("0:01 /") }; assertTrue("it stopped", any("Pause")); press("Pause")
+        // Another song as the reference: its drums and bass take over.
+        press("Reference: Island Night"); press("Make the music"); p = now(); assertEquals(b, p.reference); assertTrue("${p.layers}", p.layers.first { it.role == Role.DRUMS }.sound.startsWith("song:$b:")); shot("03-reference")
+        find("How close to the reference").performScrollTo(); find("How close to the reference").performTouchInput { down(centerRight - Offset(20f, 0f)); up() }; val was = p.layers.map { it.part }; p = now(); assertTrue("${p.loose}", p.loose > 0.8f); assertTrue(p.layers.none { it.part in was })
 
         // Change one instrument: only that one is played again.
         open("Tune"); shot("04-change"); press("Steelpan"); val q = now(); assertEquals("own:steelpan", q.layers[0].sound); assertNotEquals(p.layers[0].part, q.layers[0].part); assertEquals(p.layers.drop(1), q.layers.drop(1))
@@ -116,7 +123,7 @@ class MusicTest {
     @Test fun realSplit() {
         val p = parts(20, "guitar"); val all = FloatArray(20 * RATE) { i -> p.values.sumOf { it[i].toDouble() }.toFloat() * 0.6f }; val f = wav(File(ctx.cacheDir, "Whole song.mus"), all); val s = Library.add(Uri.fromFile(f))
         MixStore.save(video().copy(likes = listOf(s.id)).json()); ActivityScenario.launch(MainActivity::class.java)
-        until("the download question") { text("Download the splitter?") }; rule.onAllNodes(hasText("Download")).onFirst().performClick(); until("splitting to begin", 180_000) { any("Stop splitting") }; Thread.sleep(3000); shot("20-splitting")
+        until("the download question") { text("Download the splitter?") }; rule.onAllNodes(hasText("Download")).onFirst().performClick(); until("splitting to begin", 180_000) { any("Stop splitting") }; Thread.sleep(3000); shot("20-splitting"); assertTrue(text("still being split"))
         until("the split", 900_000) { Library.song(s.id)!!.isSplit }; until("instruments") { text("Tap off anything") }; shot("21-split"); println("SPLIT ${Library.song(s.id)!!.splitTookMs}ms heard ${MixStore.heard(s.id)}")
         press("Make the music"); until("music", 180_000) { any("Play") }; val q = now(); println("CAST ${q.layers.map { it.role to it.sound }}"); assertTrue("${q.layers}", q.layers.count { it.sound.startsWith("song:") } >= 2); shot("22-made")
     }

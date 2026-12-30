@@ -161,7 +161,7 @@ object Library {
     /** Full song as WAV; decoded once, then reused while the cache keeps it. */
     fun decoded(id: String, cancelled: () -> Boolean = { false }): File = fullWav(id).also { f ->
         synchronized(decodeLock) { if (!f.exists()) {
-            app.cacheDir.listFiles { x -> x.name.endsWith(".wav") || x.name.endsWith(".part") }?.forEach { it.delete() }
+            app.cacheDir.listFiles { x -> x.name.endsWith(".wav") || x.name.endsWith(".part") }?.filter { x -> x.name != com.byso.musicproducer.split.SplitService.job.value?.let { "${it.songId}.wav" } }?.forEach { it.delete() }
             Decoder.toWav(original(id), f, cancelled)
         } }
     }

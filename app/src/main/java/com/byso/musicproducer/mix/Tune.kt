@@ -29,11 +29,15 @@ class Plan(
     val frames: Long, val beat: Double, val grid: Double, val key: Int, val chords: List<Int>, val tune: List<Note>, val bass: List<Hit>, val drums: List<Hit>,
     /** 0 low, 1 middle, 2 high, for each half bar. */
     val level: IntArray, val style: Cover.Style, val scene: Scene, val seed: Int, val kept: Kept? = null,
+    /** The reference song's chord rhythm over two bars (step, length) and its swing, when there is one. */
+    val comp: List<Pair<Int, Int>>? = null, val push: DoubleArray? = null,
 ) {
     /** For bass [what] is the note. For drums it is the General MIDI drum, or [RISE]. */
     class Hit(val at: Double, val what: Int, val len: Double, val gain: Float)
     /** Where in the user's own tune the music comes from. [pieces] are source start, place, length. */
     class Kept(val dir: File, val pieces: List<Triple<Long, Long, Long>>, val tuneStem: Stem)
+    /** How late the given sixteenth is played, in frames. */
+    fun late(i: Int) = push?.let { it[Math.floorMod(i, 16)] * step } ?: if (i % 2 != 0 && kept == null) style.swing * 2 * step else 0.0
     val step get() = beat / 4; val bar get() = beat * 4; val half get() = beat * 2
     val bars get() = ceil((frames - grid) / bar).toInt()
     fun levelAt(f: Double) = level[((f - grid) / half).toInt().coerceIn(0, level.size - 1)]
@@ -70,6 +74,10 @@ object Compose {
     internal fun tones(c: Int) = listOf(c % 12, (c + if (c >= 12) 3 else 4) % 12, (c + 7) % 12)
 
     /** Speed for a new tune: the style's or the songs', pulled towards the video's own pace and its cuts. */
+    /** A relative keeps its reference's speed, give or take what puts the video's cuts on the beat. */
+    private fun near(scene: Scene, len: Double, loose: Float): Double = (-8..8).map { len * (1 + it * (0.002 + 0.003 * loose)) }.minByOrNull { b ->
+        val g = Plan.gridFor(scene.peak, b * 4); (if (scene.cues.isEmpty()) 0.0 else scene.cues.sumOf { c -> val q = (c - g) / (b / 2); abs(q - q.roundToLong()) } / scene.cues.size) + abs(b / len - 1) * 4 }!!
+
     fun tempo(scene: Scene, style: Cover.Style?, songs: List<Double>): Double {
         var bpm = if (style == null && songs.isNotEmpty()) 60.0 * RATE / songs[0] else speed(style ?: pick(scene, 0)).toDouble()
         while (bpm < 70) bpm *= 2; while (bpm > 160) bpm /= 2
@@ -81,27 +89,28 @@ object Compose {
     }
     private fun pick(s: Scene, seed: Int): Cover.Style { val l = if (s.busy < 0.25f) listOf(Cover.Style.ACOUSTIC, Cover.Style.RNB, Cover.Style.REGGAE) else if (s.busy < 0.6f) listOf(Cover.Style.AFRO, Cover.Style.DANCEHALL, Cover.Style.RNB) else listOf(Cover.Style.HOUSE, Cover.Style.SOCA, Cover.Style.AFRO); return l[Math.floorMod(seed, l.size)] }
 
-    /** A new tune for the video. [songs] lend their beat, speed and key when [style] is null. */
-    internal fun invent(scene: Scene, style: Cover.Style?, songs: List<Remix.Song>, seed: Int): Plan {
-        val rng = Random(seed); val beat = tempo(scene, style, songs.map { it.len }); val bar = beat * 4; val step = beat / 4; val grid = Plan.gridFor(scene.peak, bar)
-        val st = style ?: pick(scene, seed); val key = songs.firstOrNull()?.s?.key ?: intArrayOf(0, 2, 5, 7, 9, 10)[rng.nextInt(6)]
-        val bars = ceil((scene.frames - grid) / bar).toInt(); val minor = scene.bright < 0.38f || (scene.bright < 0.5f && rng.nextBoolean())
+    /** A new tune for the video. With a reference [kin] and no [style], it is a brother of that song: same bounce and mood, new notes. */
+    fun invent(scene: Scene, style: Cover.Style?, kin: Kin?, loose: Float, seed: Int): Plan {
+        val rng = Random(seed); val ref = if (style == null) kin else null; val like = ref?.take(loose, rng); val beat = if (ref != null) near(scene, ref.beat, loose) else tempo(scene, style, emptyList()); val bar = beat * 4; val step = beat / 4; val grid = Plan.gridFor(scene.peak, bar)
+        val st = style ?: pick(scene, seed); val key = like?.key ?: intArrayOf(0, 2, 5, 7, 9, 10)[rng.nextInt(6)]
+        val bars = ceil((scene.frames - grid) / bar).toInt(); val minor = ref?.minor ?: (scene.bright < 0.38f || (scene.bright < 0.5f && rng.nextBoolean()))
         val turn = (if (minor) MINOR else MAJOR).let { it[rng.nextInt(it.size)] }.map { (it % 12 + key) % 12 + (if (it >= 12) 12 else 0) }
-        val quick = bars <= 6; val chords = List(bars * 2) { h -> turn[(if (quick) h else h / 2) % 4] }
+        val quick = bars <= 6; val chords = List(bars * 2) { h -> if (like != null) like.chords[h % 8] else turn[(if (quick) h else h / 2) % 4] }
         val level = Plan.levels(scene, grid, beat * 2, bars * 2)
 
         // The tune is one short idea that keeps coming back, bent to fit each chord, so it sticks.
         val scale = (60..88).filter { Math.floorMod(it - key, 12) in intArrayOf(0, 2, 4, 7, 9) }; val mid = scale.indexOfFirst { it >= 71 }
+        var turnOf = 0; fun late(s: Int) = (like?.push?.get(s % 16) ?: 0.0) * step
         fun idea(): List<Triple<Int, Int, Int>> { var p = rng.nextInt(-1, 3); val a = RHYTHMS[rng.nextInt(RHYTHMS.size)]; val b = RHYTHMS[rng.nextInt(RHYTHMS.size)]
-            return (a.map { it.first to it.second } + b.map { it.first + 16 to it.second }).map { (s, l) -> p = (p + intArrayOf(-2, -1, -1, 0, 1, 1, 2, 3)[rng.nextInt(8)]).coerceIn(-4, 5); Triple(s, l, p) } }
+            val beats = like?.sing?.getOrNull(turnOf++ % 3) ?: (a + b.map { it.first + 16 to it.second }); return beats.map { (s, l) -> p = (p + intArrayOf(-2, -1, -1, 0, 1, 1, 2, 3)[rng.nextInt(8)]).coerceIn(-4, 5); Triple(s, l, p) } }
         val main = idea(); val reply = main.filter { it.first < 16 } + idea().filter { it.first >= 16 }; val lift = idea()
         val tune = ArrayList<Note>()
         for (b in 0 until bars step 2) {
             val hi = level[min(level.size - 1, b * 2)] == 2; val what = when ((b / 2) % 4) { 0 -> main; 1 -> reply; 2 -> if (hi) lift else main; else -> reply }
             for ((s, l, p) in what) {
-                val at = grid + b * bar + s * step; if (at < -RATE / 50 || at >= scene.frames - step * 2) continue
+                val at = grid + b * bar + s * step + late(s); if (at < -RATE / 50 || at >= scene.frames - step * 2) continue
                 val h = ((b * 16 + s) / 8).coerceAtMost(chords.size - 1); val lv = level[h]
-                if (lv == 0 && s % 4 != 0) continue
+                if (lv == 0 && s % 4 != 0 && (like == null || s % 2 != 0)) continue
                 val c = tones(chords[h]); var m = scale[(mid + p).coerceIn(0, scale.size - 1)]
                 if (s % 4 == 0 || l >= 4) m = (m - 4..m + 4).filter { it % 12 in c }.minByOrNull { abs(it - m) * 2 + (if (it > m) 1 else 0) } ?: m
                 tune += Note(m, max(0.0, at).toInt(), ((if (lv == 0) max(l, 4) else l) * step * 0.95).toInt())
@@ -113,37 +122,37 @@ object Compose {
         val bass = ArrayList<Plan.Hit>(); val alt = rng.nextInt(3)
         for (h in chords.indices) {
             val c = chords[h] % 12; val low = if (c < 4) 36 + c else 24 + c; val t0 = grid + h * beat * 2
+            if (like != null) {
+                val soft = level[h] == 0; val part = like.bass.filter { it.first / 8 == h % 4 }
+                // Quiet parts keep the bass moving only if the reference does that too.
+                if (soft && !like.calmBass || part.isEmpty() && h % 2 == 0) { if (h % 2 == 0) bass += Plan.Hit(t0, low, beat * 3.8, 0.7f) } else for ((s, up, len) in part) bass += Plan.Hit(max(0.0, t0 + (s % 8) * step + late(s)), low + (if (up == 12 && low > 38) 0 else if (low + up > 47) up - 12 else up), len * step * 0.92, if (soft) 0.7f else 0.95f)
+                continue
+            }
             if (level[h] == 0) { if (h % 2 == 0 || quick) bass += Plan.Hit(t0, low, beat * (if (quick) 1.9 else 3.8), 0.7f); continue }
             st.bass.filterIndexed { k, _ -> k == 0 || (k + alt) % 5 != 4 }.filter { it.first / 8 == h % 2 }.forEach { (i, add) -> val later = st.bass.firstOrNull { it.first > i }?.first ?: 16; bass += Plan.Hit(t0 + (i % 8) * step, low + (if (add == 12 && low > 38) 0 else add), (later - i) * step * 0.85, 0.95f) }
         }
-        return Plan(scene.frames, beat, grid, key, chords, tune.filter { it.len > 0 }, bass.filter { it.at < scene.frames }, beatFor(scene, st, if (style == null) songs else emptyList(), level, grid, beat, bars, rng), level, st, scene, seed)
+        return Plan(scene.frames, beat, grid, key, chords, tune.filter { it.len > 0 }, bass.filter { it.at < scene.frames }, beatFor(scene, st, like, level, grid, beat, bars, rng), level, st, scene, seed, null, like?.comp, like?.push)
     }
 
     /** Drums that thin out when the picture is calm, build into the biggest moment, and hit on the cuts. */
-    private fun beatFor(scene: Scene, st: Cover.Style, songs: List<Remix.Song>, level: IntArray, grid: Double, beat: Double, bars: Int, rng: Random): List<Plan.Hit> {
+    private fun beatFor(scene: Scene, st: Cover.Style, like: Kin.Take?, level: IntArray, grid: Double, beat: Double, bars: Int, rng: Random): List<Plan.Hit> {
         val out = ArrayList<Plan.Hit>(); val step = beat / 4; val bar = beat * 4
         fun hit(m: Int, at: Double, g: Float, len: Double = 0.0) { if (at > -RATE / 50 && at < scene.frames) out += Plan.Hit(max(0.0, at), m, len, g) }
-        val swing = if (songs.isEmpty()) st.swing * 2 else 0.0
-        val pat: Array<BooleanArray> = if (songs.isEmpty()) arrayOf(BooleanArray(16) { it in st.kick }, BooleanArray(16) { it in st.snare }, BooleanArray(16) { it in st.hat }) else {
-            // The songs' own beat, with small changes so every take is new.
-            val g = Array(3) { k -> DoubleArray(16) { i -> songs.map { it.groove[k][i] }.average() } }; fun roll(k: Int, need: Double, wild: Double) = BooleanArray(16) { g[k][it] + (rng.nextDouble() - 0.5) * wild > need }
-            val k = roll(0, 0.52, 0.4); k[0] = true; if (k.count { it } < 2) k[if (rng.nextBoolean()) 8 else 10] = true
-            val s = roll(1, 0.7, 0.25); if (s.count { it } !in 1..5) { s.fill(false); s[4] = true; s[12] = true }
-            val h = roll(2, 0.4, 0.4); for (i in 0 until 16 step 4) h[i] = true; arrayOf(k, s, h)
-        }
-        val ghost = BooleanArray(16) { it % 2 == 1 && rng.nextDouble() < 0.22 }; val snare = if (songs.isEmpty()) st.snareSound else 38
+        fun late(i: Int) = like?.push?.get(i) ?: if (i % 2 == 1) st.swing * 2 else 0.0
+        val pat = if (like != null) arrayOf(like.kick, like.snare, like.hat) else arrayOf(BooleanArray(32) { it % 16 in st.kick }, BooleanArray(32) { it % 16 in st.snare }, BooleanArray(32) { it % 16 in st.hat })
+        val ghost = BooleanArray(16) { it % 2 == 1 && rng.nextDouble() < 0.22 }; val snare = if (like == null) st.snareSound else 38
         val peakBar = ((scene.peak - grid) / bar).roundToInt()
         for (b in 0 until bars) for (i in 0 until 16) {
-            val t = grid + b * bar + (i + (if (i % 2 == 1) swing else 0.0)) * step; val lv = level[min(level.size - 1, b * 2 + i / 8)]; val next = level.getOrElse(b * 2 + i / 8 + 1) { lv }
+            val t = grid + b * bar + (i + late(i)) * step; val j = i + (b % 2) * 16; val lv = level[min(level.size - 1, b * 2 + i / 8)]; val next = level.getOrElse(b * 2 + i / 8 + 1) { lv }
             // A breath just before the biggest moment makes it land harder.
             if (b == peakBar - 1 && i >= 14 && b > 0) continue
             val fill = next > lv && i >= 12 || (b % 8 == 7 && i >= 13 && lv > 0)
-            if (pat[2][i]) hit(42, t, (if (i % 4 == 0) 0.42f else 0.3f) * (if (lv == 0) 0.6f else 1f)) else if (lv == 2 && i % 2 == 0) hit(42, t, 0.26f)
-            if (lv == 0) { if (i == 0 && b % 2 == 0) hit(36, t, 0.55f); if (!fill) continue }
-            if (pat[0][i] && lv > 0) hit(36, t, if (i == 0) 1f else 0.88f)
-            if (pat[1][i] && !fill && lv > 0) hit(snare, t, if (songs.isEmpty() && st == Cover.Style.SOCA) 0.62f else 0.78f)
+            if (pat[2][j]) hit(42, t, (if (i % 4 == 0) 0.42f else 0.3f) * (if (lv == 0) 0.6f else 1f)) else if (lv == 2 && (like?.more?.get(j) ?: (i % 2 == 0))) hit(42, t, 0.26f)
+            if (lv == 0) { if (like?.calmDrums == true) { if (pat[0][j]) hit(36, t, 0.5f); if (pat[1][j] && !fill) hit(snare, t, 0.32f) } else if (i == 0 && b % 2 == 0) hit(36, t, 0.55f); if (!fill) continue }
+            if (pat[0][j] && lv > 0) hit(36, t, if (i == 0) 1f else 0.88f)
+            if (pat[1][j] && !fill && lv > 0) hit(snare, t, if (like == null && st == Cover.Style.SOCA) 0.62f else 0.78f)
             if (fill) hit(38, t, 0.35f + 0.13f * (i - 12))
-            if (lv == 2) { if (i % 4 == 2) hit(46, t, 0.24f); if (ghost[i] && !pat[0][i]) hit(38, t, 0.15f); if (songs.isEmpty()) st.extra.forEach { (m, at) -> if (i in at) hit(m, t, 0.32f) } }
+            if (lv == 2) { if (like == null && i % 4 == 2) hit(46, t, 0.24f); if (like == null && ghost[i] && !pat[0][j]) hit(38, t, 0.15f); if (like == null) st.extra.forEach { (m, at) -> if (i in at) hit(m, t, 0.32f) } }
         }
         for (h in 1 until level.size) if (level[h] == 2 && level[h - 1] < 2) hit(49, grid + h * beat * 2, 0.55f)
         marks(scene, grid, bar, out); return out.sortedBy { it.at }
@@ -190,6 +199,16 @@ object Compose {
         Cover.tidy(out.sortedBy { it.start }, key)
     }
 
+    /** Learns a reference song's habits. Its tune is only used for where notes fall, so a song without one still works. */
+    fun relate(src: Remix.Source, stop: () -> Boolean = { false }, progress: (Float) -> Unit = {}): Kin {
+        var target = src.beat.length; while (60.0 * RATE / target < 70) target /= 2; while (60.0 * RATE / target > 160) target *= 2
+        val song = Remix.load(src, target, stop); progress(0.25f); val all = WavReader(File(src.dir, Stem.DRUMS.fileName)).use { it.frames }
+        var tune = Cover.sung(File(src.dir, Stem.VOCALS.fileName), 0, all, src.key, stop); progress(0.5f)
+        if (tune.size < 8) tune = song.riffs.map { Cover.sung(File(src.dir, it.fileName), 0, all, src.key, stop) }.maxByOrNull { l -> l.sumOf { it.len.toLong() } }?.takeIf { it.size >= 8 } ?: emptyList()
+        progress(0.7f); val bass = low(File(src.dir, Stem.BASS.fileName), all, src.key, stop); progress(0.85f)
+        return Kin.learn(song, struck(File(src.dir, Stem.DRUMS.fileName), song, stop), bass, tune, stop).also { progress(1f) }
+    }
+
     /** Writes the drums down as kicks, snares and hats. */
     private fun struck(f: File, song: Remix.Song, stop: () -> Boolean): List<Plan.Hit> = WavReader(f).use { d ->
         val step = song.len / 4; val g = song.first % step; val cells = ((d.frames - g) / step).toInt(); val low = DoubleArray(cells); val mid = DoubleArray(cells); val high = DoubleArray(cells)
@@ -200,12 +219,17 @@ object Compose {
             for (i in 0 until got) { val x = (b[i * 2] + b[i * 2 + 1]) / 2.0; lp += 0.02 * (x - lp); hp = 0.55 * (hp + x - last); last = x; low[c] += lp * lp; high[c] += hp * hp; mid[c] += (x - lp) * (x - lp) }
             low[c] = sqrt(low[c] / max(1, got)); mid[c] = sqrt(mid[c] / max(1, got)); high[c] = sqrt(high[c] / max(1, got))
         }
-        fun top(x: DoubleArray) = x.sorted().let { it[(it.size * 0.96).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(30.0)
-        val tl = top(low); val tm = top(mid); val th = top(high); val out = ArrayList<Plan.Hit>()
-        for (c in 0 until cells) { val t = g + c * step; fun new(x: DoubleArray) = c == 0 || x[c] > x[c - 1] * 1.25
-            val k = low[c] / tl; val s = mid[c] / tm; val h = high[c] / th
-            if (k > 0.42 && new(low)) out += Plan.Hit(t, 36, 0.0, min(1.0, 0.45 + 0.55 * k).toFloat())
-            if (s > 0.55 && new(mid) && h > 0.3 && s > k * 0.75) out += Plan.Hit(t, 38, 0.0, min(0.85, 0.3 + 0.5 * s).toFloat()) else if (h > 0.12 && new(high)) out += Plan.Hit(t, 42, 0.0, (0.22 + 0.3 * min(1.0, h)).toFloat())
+        fun top(x: List<Double>) = if (x.isEmpty()) 30.0 else x.sorted().let { it[(it.size * 0.96).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(30.0)
+        fun new(x: DoubleArray, c: Int) = c == 0 || x[c] > x[c - 1] * 1.25
+        val tl = top(low.toList()); val kicks = (0 until cells).filter { low[it] / tl > 0.42 && new(low, it) }
+        // A kick has a click and a body of its own. What is left over that is a snare or a hat landing with it.
+        fun floor(x: DoubleArray) = kicks.map { x[it] / low[it] }.sorted().let { if (it.isEmpty()) 0.0 else it[it.size / 5] }
+        val fm = floor(mid); val fh = floor(high); val on = kicks.toSet()
+        fun rest(x: DoubleArray, f: Double) = DoubleArray(cells) { c -> if (c in on) sqrt(max(0.0, x[c] * x[c] - 1.3 * f * f * low[c] * low[c])) else x[c] }
+        val rm = rest(mid, fm); val rh = rest(high, fh); val tm = top(rm.filter { it > 0 }); val th = top(rh.filter { it > 0 }); val out = ArrayList<Plan.Hit>()
+        for (c in 0 until cells) { val t = g + c * step; val k = low[c] / tl; val s = rm[c] / tm; val h = rh[c] / th
+            if (c in on) out += Plan.Hit(t, 36, 0.0, min(1.0, 0.45 + 0.55 * k).toFloat())
+            if (s > 0.55 && (c in on || new(rm, c)) && h > 0.3) out += Plan.Hit(t, 38, 0.0, min(0.85, 0.3 + 0.5 * s).toFloat()) else if (h > 0.12 && (c in on || new(rh, c))) out += Plan.Hit(t, 42, 0.0, (0.22 + 0.3 * min(1.0, h)).toFloat())
         }
         out
     }
@@ -263,7 +287,7 @@ object Perform {
     /** [depth] is how strongly the loudness follows the video, 0..1. */
     fun play(plan: Plan, role: Role, sound: Sound, band: Band, depth: Float, out: File, stop: () -> Boolean = { false }) {
         if (sound is Same) return same(plan, role, depth, out, stop)
-        val v = ArrayList<Voice>(); val step = plan.step; val swing = if (plan.kept == null) plan.style.swing * 2 * step else 0.0
+        val v = ArrayList<Voice>(); val step = plan.step; fun late(i: Int) = plan.late(i)
         val tones = when (sound) { is Own -> if (role == Role.DRUMS || role == Role.SHAKE) emptyList() else band.of(sound.name).map { Tone(it.midi.toDouble(), it.pcm, Band.HZ) }; is Lifted -> sound.it.tones; else -> emptyList() }
         val home = when (sound) { is Own -> Cover.Lead.entries.firstOrNull { it.sound == sound.name }?.home?.toDouble() ?: 66.0; is Lifted -> sound.it.home; else -> 66.0 }
         fun note(m: Int, at: Double, dur: Double, g: Float, pan: Float = 0f, fade: Int = RATE / 12) {
@@ -290,8 +314,9 @@ object Perform {
                 plan.chords.forEachIndexed { h, c -> val t0 = plan.grid + h * plan.half; val lv = plan.level[h]; val l = Compose.tones(c).map { p -> var m = 48 + p; while (m < 56) m += 12; m + up }.sorted()
                     if (role == Role.LONG) { if (h % 2 == 0 || plan.chords[h - 1] != c) { val long = if (h % 2 == 0 && plan.chords.getOrNull(h + 1) == c) 2 else 1; l.forEach { note(it, t0, plan.half * long * 1.02, 0.34f + 0.05f * lv, 0.2f, RATE / 4) } } }
                     else if (lv == 0) { if (h % 2 == 0 || plan.chords[h - 1] != c) l.forEachIndexed { k, m -> note(m, t0 + k * 400, plan.half * 1.6, 0.4f, -0.25f, RATE / 5) } }
+                    else if (plan.comp != null) plan.comp.filter { it.first / 8 == h % 4 }.forEach { (i, long) -> l.forEachIndexed { k, m -> note(m, t0 + (i % 8) * step + late(i) + k * 60, long * step * 0.95, 0.4f, -0.25f, RATE / 25) } }
                     else if (plan.style == Cover.Style.ACOUSTIC) for (k in 0..3) note(l[intArrayOf(0, 1, 2, 1)[k]], t0 + k * 2 * step, step * 5, if (k == 0) 0.62f else 0.5f, -0.25f)
-                    else plan.style.chords.filter { it / 8 == h % 2 }.forEach { i -> l.forEachIndexed { k, m -> note(m, t0 + (i % 8) * step + (if (i % 2 == 1) swing else 0.0) + k * 60, plan.style.hold.coerceAtLeast(1) * step * 0.95, 0.4f, -0.25f, RATE / 25) } } } }
+                    else plan.style.chords.filter { it / 8 == h % 2 }.forEach { i -> l.forEachIndexed { k, m -> note(m, t0 + (i % 8) * step + late(i) + k * 60, plan.style.hold.coerceAtLeast(1) * step * 0.95, 0.4f, -0.25f, RATE / 25) } } } }
             Role.BASS -> { val up = octave(plan.bass.map { it.what }.sorted().let { if (it.isEmpty()) 36 else it[it.size / 2] }.toDouble(), 36.0); val move = if (sound is Lifted) octave(36.0, home.coerceIn(28.0, 48.0)) else 0
                 val l = plan.bass.ifEmpty { plan.chords.mapIndexed { h, c -> Plan.Hit(plan.grid + h * plan.half, 24 + c % 12 + (if (c % 12 < 4) 12 else 0), plan.half * 0.9, 0.9f) } }
                 l.forEachIndexed { i, n -> val room = (l.getOrNull(i + 1)?.at ?: 1e18) - n.at; note(n.what + up + move, n.at, min(n.len, room), n.gain, fade = RATE / 30) } }
@@ -302,7 +327,7 @@ object Perform {
                 else { val s = band.drum(d.what); v += Voice(s.pcm, false, Band.HZ.toDouble() / RATE, d.at.roundToLong(), (s.pcm.size * RATE.toLong() / Band.HZ).toInt(), d.gain * when (d.what) { 36 -> 1.9f; 42 -> 2.6f; 46 -> 1.6f; else -> 1f }, when (d.what) { 42, 46 -> 0.25f; 49 -> -0.2f; 56, 63 -> -0.35f; 36, 38 -> 0f; else -> 0.4f }, 400) }
             }
             Role.SHAKE -> { val name = (sound as? Own)?.name; val drum = when (name) { "cowbell" -> 56; "conga" -> 63; "tambourine" -> 54; else -> 70 }; val s = band.drum(drum); val on = if (drum == 56) intArrayOf(0, 3, 6, 8, 11, 14) else if (drum == 63) intArrayOf(3, 6, 7, 11, 14, 15) else if (drum == 54) intArrayOf(4, 12, 14) else IntArray(16) { it }
-                for (b in 0 until plan.bars) for (i in on) { val t = plan.grid + (b * 16 + i) * step + (if (i % 2 == 1) swing else 0.0); val lv = plan.levelAt(max(t, plan.grid)); if (t < 0 || t >= plan.frames || (lv == 0 && i % 4 != 0)) continue; v += Voice(s.pcm, false, Band.HZ.toDouble() / RATE, t.roundToLong(), (s.pcm.size * RATE.toLong() / Band.HZ).toInt(), (if (i % 4 == 0) 0.6f else 0.42f), if (drum == 56) -0.35f else 0.4f, 400) } }
+                for (b in 0 until plan.bars) for (i in on) { val t = plan.grid + (b * 16 + i) * step + late(i); val lv = plan.levelAt(max(t, plan.grid)); if (t < 0 || t >= plan.frames || (lv == 0 && i % 4 != 0)) continue; v += Voice(s.pcm, false, Band.HZ.toDouble() / RATE, t.roundToLong(), (s.pcm.size * RATE.toLong() / Band.HZ).toInt(), (if (i % 4 == 0) 0.6f else 0.42f), if (drum == 56) -0.35f else 0.4f, 400) } }
         }
         val loud = when (role) { Role.DRUMS -> 1.2f; Role.BASS -> if (sound is Lifted) 1.5f else 0.75f; Role.TUNE -> if (sound is Lifted) 1.9f else 0.95f; Role.ALONG -> if (sound is Lifted) 1.0f else 0.5f; Role.SHAKE -> 3f; else -> if (sound is Lifted) 1.35f else 0.95f }
         val sing = role == Role.TUNE || role == Role.ALONG

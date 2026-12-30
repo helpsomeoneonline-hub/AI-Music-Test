@@ -121,6 +121,9 @@ class SplitService : Service() {
         Library.update(song.id) {
             it.copy(splitMs = frames * 1000 / RATE, splitTookMs = took, durationMs = all * 1000 / RATE, interrupted = false)
         }
+        // The beat is worked out now, while the whole song is still at hand, so making music never has to wait for it.
+        report(id, "Finding the beat", 1f)
+        runCatching { com.byso.musicproducer.mix.MixStore.source(id, cancelled) }.onFailure { if (it !is CancellationException) Diag.problem("Finding the beat", it) }
     }
 
     private var lastNote = 0L

@@ -133,11 +133,11 @@ private fun Page(u: MusicUi) {
     // Songs are split one after another by themselves: the tune first and in full, the others only as far as is useful.
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var was by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(job, songs.map { it.id to it.splitMs }, p.tune, p.likes, p.keep, allowed, failed) {
+    LaunchedEffect(job, songs.map { it.id to it.splitMs }, p.tune, p.likes, p.reference, p.keep, allowed, failed) {
         val done = was; if (done != null && job == null) { u.renewed(done); was = null }
         if (job != null) { was = job!!.songId; return@LaunchedEffect }
         if (failed != null) return@LaunchedEffect
-        val t = songs.firstOrNull { it.id == p.tune }?.takeIf { p.keep && (!it.isSplit || it.isPartial) }; val next = t ?: p.likes.firstNotNullOfOrNull { id -> songs.firstOrNull { it.id == id && !it.isSplit } } ?: return@LaunchedEffect
+        val t = songs.firstOrNull { it.id == p.tune }?.takeIf { p.keep && (!it.isSplit || it.isPartial) }; val next = t ?: (listOfNotNull(p.reference) + p.likes).firstNotNullOfOrNull { id -> songs.firstOrNull { it.id == id && !it.isSplit } } ?: return@LaunchedEffect
         if (!allowed) { download = true; return@LaunchedEffect }
         SplitService.start(ctx, next.id, if (next === t) 0 else 120)
     }
@@ -180,7 +180,7 @@ private fun Page(u: MusicUi) {
                     Knob("New tune", { u.mode(false) }, Modifier.weight(1f), text = "New tune", active = M.Pink.takeIf { !p.keep }, state = if (!p.keep) "On" else "Off")
                     Knob("Keep my tune", { u.mode(true); if (p.tune == null) pickTune = true }, Modifier.weight(1f), text = "Keep my tune", active = M.Pink.takeIf { p.keep }, state = if (p.keep) "On" else "Off")
                 }
-                if (!p.keep) Small("I write a new tune from what happens in the video.") else {
+                if (!p.keep) Small("New music for your video, related to your reference song but not a copy of it.") else {
                     Small("The melody stays the same. You choose which instruments play it.")
                     val t = songs.firstOrNull { it.id == p.tune }
                     if (t == null) Knob("Add my tune", { pickTune = true }, Modifier.fillMaxWidth(), Ic.Note, "Add my tune", M.Blue)
@@ -196,7 +196,7 @@ private fun Page(u: MusicUi) {
 
             Card {
                 Label("Songs with instruments I like", 17)
-                if (p.likes.isEmpty()) Small("Add songs and I'll take the instruments out of them to play your music. No voices.")
+                if (p.likes.isEmpty()) Small("Add songs and I'll take the instruments out of them to play your music. No voices.") else if (!p.keep) Small("The reference sets the rhythm. The others lend their instruments.")
                 p.likes.mapNotNull { id -> songs.firstOrNull { it.id == id } }.forEach { s -> Liked(u, s, job?.takeIf { it.songId == s.id }) }
                 Knob("Add songs", { adding = Adding.LIKED; many.launch(music) }, Modifier.fillMaxWidth(), Ic.Add, if (p.likes.isEmpty()) "Add songs" else "Add another song", M.Blue)
             }
@@ -204,7 +204,7 @@ private fun Page(u: MusicUi) {
             Card {
                 Label("Feel", 17)
                 Chips {
-                    Chip(if (p.likes.isNotEmpty() && !p.keep) "Like my songs" else "Choose for me", p.style == null) { if (u.busy == null) u.style(null) }
+                    Chip(if (p.likes.isNotEmpty() && !p.keep) "Like my reference" else "Choose for me", p.style == null) { if (u.busy == null) u.style(null) }
                     Cover.Style.entries.forEach { s -> Chip(s.title, p.style == s) { if (u.busy == null) u.style(s) } }
                 }
                 if (p.scene != null) { var d by remember(p.depth) { mutableFloatStateOf(p.depth) }
@@ -256,6 +256,12 @@ private fun Liked(u: MusicUi, s: Song, job: com.byso.musicproducer.split.Job?) =
     var ask by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Label(s.title, modifier = Modifier.weight(1f), lines = 2); if (job == null) Knob("Remove ${s.title}", { ask = true }, icon = Ic.Bin, height = 42.dp)
+    }
+    if (!u.p.keep) {
+        val on = u.p.reference == s.id && u.p.style == null
+        Chip(if (on) "This is the reference" else "Make this the reference", on, "Reference: ${s.title}", M.Pink) { if (u.busy == null) u.reference(s.id) }
+        if (on) { var l by remember(u.p.loose) { mutableFloatStateOf(u.p.loose) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Small("Close"); Slide(l, "How close to the reference", Modifier.weight(1f), { l = it }) { if (u.busy == null) u.loose(l) else l = u.p.loose }; Small("Looser") } }
     }
     if (!s.isSplit) Splitting(s, job) else {
         val all = u.known[s.id]; val off = u.p.off[s.id].orEmpty()
@@ -383,7 +389,7 @@ private fun Graph(u: MusicUi, drawing: Boolean, done: () -> Unit) {
 private fun Bottom(u: MusicUi, songs: List<Song>, save: () -> Unit) = Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
     val busy = u.busy; val wait = u.missing(songs)
     if (busy != null) { Row(verticalAlignment = Alignment.CenterVertically) { Small("$busy...", Modifier.weight(1f)); Knob("Stop", { u.cancel() }, text = "Stop", height = 40.dp, size = 14) }; Bar(u.progress) }
-    else Small(if (u.stale) "You changed something. Tap Make it to hear it." else wait ?: u.msg)
+    else Small(wait ?: if (u.stale) "You changed something. Tap Make it to hear it." else u.msg)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (u.p.made) { Knob(if (u.playing) "Pause" else "Play", { u.toggle() }, icon = if (u.playing) Ic.Pause else Ic.Play, active = M.Pink, height = 54.dp); Label("${clock(u.frame)} / ${clock(u.length)}", 13, M.Soft, lines = 1) }
         val fresh = u.p.made && !u.stale
